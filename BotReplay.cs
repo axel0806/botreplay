@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
 using BotControllerApi;
 using CounterStrikeSharp.API;
 using CounterStrikeSharp.API.Core;
@@ -13,8 +14,22 @@ namespace BotReplay;
 
 public class BotReplayPlugin : BasePlugin
 {
+    private const string BotControllerModule = "BotController_ModuleHandle001";
+
+    static BotReplayPlugin()
+    {
+        // Share Metamod's initialized library and its pawn bindings with the recorder.
+        // A name-based load can open a second copy with no engine state.
+        NativeLibrary.SetDllImportResolver(typeof(BotReplayPlugin).Assembly, (name, _, _) =>
+        {
+            if (name != "BotController") return 0;
+            return Utilities.MetaFactory(BotControllerModule)
+                ?? throw new DllNotFoundException("Metamod did not provide the BotController module. Install the bundled native plugin and check meta list.");
+        });
+    }
+
     public override string ModuleName => "BotReplay";
-    public override string ModuleVersion => "1.4.0";
+    public override string ModuleVersion => "1.4.1";
     public override string ModuleAuthor => "local";
     public override string ModuleDescription => "Record your movement and replay it with an enemy bot in MatchZy practice.";
 
@@ -116,8 +131,18 @@ public class BotReplayPlugin : BasePlugin
         { p.PrintToChat(" \x02[BotReplay] You must be alive to record your movement."); return; }
         StopPlayback();
         var pawn = p.PlayerPawn.Value!;
-        if (!BotController.SetReplayPawn(p.Slot, pawn.Handle) || !BotController.StartRecord(p.Slot))
-        { p.PrintToChat(" \x02[BotReplay] Could not start recording; check controller status."); return; }
+        if (!BotController.SetReplayPawn(p.Slot, pawn.Handle))
+        {
+            p.PrintToChat(" \x02[BotReplay] BotController could not bind your player pawn. Check the BotController log.");
+            Server.PrintToConsole($"[BotReplay] BotController pawn registration failed for player slot {p.Slot}.");
+            return;
+        }
+        if (!BotController.StartRecord(p.Slot))
+        {
+            p.PrintToChat(" \x02[BotReplay] BotController rejected recording. Run bc_status in the server console.");
+            Server.PrintToConsole($"[BotReplay] BotController failed to start recording player slot {p.Slot}.");
+            return;
+        }
         _recording.Add(p.Slot); _recordingSteamId = p.SteamID; _recordingPawn = pawn.Handle;
         _recordingMap = Server.MapName; _recordTicks = 0;
         p.PrintToChat(" \x04[BotReplay] Recording your movement. Use .botstop (maximum 120 seconds).");

@@ -27,10 +27,10 @@ Needs the .NET 10 SDK, `curl`, `unzip`, Python 3, and `sha256sum`:
 
 ```sh
 dotnet build -c Release -o dist
-./package.sh v1.4.0
+./package.sh v1.4.1
 ```
 
-The packaging script downloads the pinned BotController Linux release, checks its checksum, and creates an installable ZIP under `dist/`. The plugin and native controller are distributed together so their ABI stays matched. The source copied under `vendor/` comes from [CS2-Bot-Controller v0.9.0](https://github.com/XBribo/CS2-Bot-Controller/tree/v0.9.0); the complete corresponding source for the native binary is available there.
+The packaging script downloads BotController v0.9.2 for Linux, checks its checksum, and creates an installable ZIP under `dist/`. Install both components together and restart the server so BotReplay can bind to the native module loaded by Metamod. The source for the native binary is available upstream. The managed bindings copied under `vendor/` come from [CS2-Bot-Controller v0.9.0](https://github.com/XBribo/CS2-Bot-Controller/tree/v0.9.0). [BotController v0.9.2](https://github.com/XBribo/CS2-Bot-Controller/tree/v0.9.2)
 
 ## License
 

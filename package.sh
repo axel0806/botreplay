@@ -6,8 +6,8 @@ version=${1:?Usage: ./package.sh v1.0.0}
 [[ -f dist/BotReplay.dll && -f dist/BotReplay.deps.json ]] || { echo 'Build the plugin first' >&2; exit 1; }
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-curl -fsSL https://github.com/XBribo/CS2-Bot-Controller/releases/download/v0.9.0/BotController-MM-linux-0.9.0.zip -o "$tmp/native.zip"
-printf '%s  %s\n' 707e00f4431b54172e8e2d9b5ad3654c41ce3552ee25f29745a2bc137034caae "$tmp/native.zip" | sha256sum -c -
+curl -fsSL https://github.com/XBribo/CS2-Bot-Controller/releases/download/v0.9.2/BotController-MM-linux-0.9.2.zip -o "$tmp/native.zip"
+printf '%s  %s\n' d2b36810f253060f8fb019df7cb6718093453826f80300e688510ef7c54749dc "$tmp/native.zip" | sha256sum -c -
 # This file configures the optional upstream managed provider, which is not bundled.
 unzip -q "$tmp/native.zip" -x addons/BotController/config.json -d "$tmp/package"
 mkdir -p "$tmp/package/addons/counterstrikesharp/plugins/BotReplay"
