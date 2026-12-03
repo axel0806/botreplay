@@ -8,6 +8,7 @@ using CounterStrikeSharp.API.Core.Plugin.Host;
 using CounterStrikeSharp.API.Modules.Admin;
 using CounterStrikeSharp.API.Modules.Commands;
 using CounterStrikeSharp.API.Modules.Cvars;
+using CounterStrikeSharp.API.Modules.Utils;
 using CounterStrikeSharp.API.ValveConstants.Protobuf;
 
 namespace BotReplay;
@@ -29,7 +30,7 @@ public class BotReplayPlugin : BasePlugin
     }
 
     public override string ModuleName => "BotReplay";
-    public override string ModuleVersion => "1.4.1";
+    public override string ModuleVersion => "1.5.0";
     public override string ModuleAuthor => "local";
     public override string ModuleDescription => "Record your movement and replay it with an enemy bot in MatchZy practice.";
 
@@ -75,6 +76,23 @@ public class BotReplayPlugin : BasePlugin
     }
 
     public override void Unload(bool hotReload) => Reset();
+
+    // Called on the game thread. Return independent buffers that can cross plugin load contexts.
+    public (byte[] Ticks, byte[] Subticks, byte[] Commands, byte[] History)? ExportScenarioRecordingV1(
+        CCSPlayerController requester, string map)
+    {
+        if (requester is not { IsValid: true, IsBot: false, IsHLTV: false } || !InPractice() ||
+            !AdminManager.PlayerHasPermissions(requester, "@css/root") || _tracks.Count == 0 ||
+            !string.Equals(map, Server.MapName, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(map, _map, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var track = _tracks[0];
+        return (MemoryMarshal.AsBytes(track.Ticks.AsSpan()).ToArray(),
+                MemoryMarshal.AsBytes(track.Subticks.AsSpan()).ToArray(),
+                MemoryMarshal.AsBytes(track.Commands.AsSpan()).ToArray(),
+                (byte[])track.History.Clone());
+    }
 
     // MatchZy 0.9.2 publishes no mode capability. Read its active plugin instance and
     // fail closed if it is unavailable, unloaded, or its mode field changes.
@@ -233,14 +251,15 @@ public class BotReplayPlugin : BasePlugin
             {
                 _beforeSpawn = null;
                 var t = _tracks[0];
-                var missing = PrepareGrenades(bot, t);
-                if (!BotController.SetReplayPawn(bot.Slot, bot.PlayerPawn.Value.Handle) ||
+                var pawn = bot.PlayerPawn.Value.Handle;
+                var missing = PrepareInventory(bot, t, pawn);
+                if (missing == null || !BotController.SetReplayPawn(bot.Slot, pawn) ||
                     !BotController.LoadReplay(bot.Slot, t.Ticks, t.Subticks, t.Commands, t.History) ||
                     !BotController.StartReplay(bot.Slot))
                 { RemoveOwnedBot(); NotifyRequester("Could not start playback."); return; }
                 _playing.Add(bot.Slot);
                 NotifyRequester("Playing your recording on a new enemy bot. Use .botcancel to stop.");
-                if (missing > 0) NotifyRequester("Could not equip every recorded grenade; check grenade carry limits.");
+                if (missing.Count > 0) NotifyRequester($"Could not equip recorded items: {string.Join(", ", missing)}. Check gear slots and grenade carry limits.");
                 return;
             }
         }
@@ -251,24 +270,46 @@ public class BotReplayPlugin : BasePlugin
         }
     }
 
-    private static string? GrenadeForDef(int def, int team) => def switch
-    {
-        43 => "weapon_flashbang", 44 => "weapon_hegrenade", 45 => "weapon_smokegrenade",
-        46 or 48 => team == 3 ? "weapon_incgrenade" : "weapon_molotov", 47 => "weapon_decoy", _ => null
-    };
-
     private static bool HasWeapon(CCSPlayerController bot, string name)
     {
         var weapons = bot.PlayerPawn.Value?.WeaponServices?.MyWeapons;
         return weapons != null && weapons.Any(w => w.IsValid && w.Value is { IsValid: true } weapon && weapon.DesignerName == name);
     }
 
-    private static int PrepareGrenades(CCSPlayerController bot, Track track)
+    private static bool HasRecordedWeapon(CCSPlayerController bot, ReplayWeapon item)
     {
-        int missing = 0;
-        foreach (var name in track.Ticks.Select(t => GrenadeForDef(t.WeaponDefIndex, bot.TeamNum)).OfType<string>().Distinct())
-            if (!HasWeapon(bot, name) && bot.GiveNamedItem(name) == nint.Zero) missing++;
+        if (bot.PlayerPawn.Value?.WeaponServices is not { } services) return false;
+        foreach (var handle in services.MyWeapons)
+        {
+            if (!handle.IsValid || handle.Value is not { IsValid: true } weapon) continue;
+            var data = weapon.As<CCSWeaponBase>();
+            int definition = data.AttributeManager.Item.ItemDefinitionIndex;
+            if (item.Definition == definition ||
+                (item.Definition == BotController.KnifeDef && data.VData?.GearSlot == gear_slot_t.GEAR_SLOT_KNIFE && definition != 31) ||
+                (item.Definition is 46 or 48 && definition is 46 or 48)) return true;
+        }
+        return false;
+    }
+
+    private List<string>? PrepareInventory(CCSPlayerController bot, Track track, nint pawn)
+    {
+        var loadout = ReplayLoadout.FromRecording(track.Ticks, track.Commands, bot.TeamNum == (byte)CsTeam.Terrorist);
+        // Clear default gear when it might occupy a slot needed by the recording.
+        if (loadout.Weapons.Any(item => item.Slot != gear_slot_t.GEAR_SLOT_GRENADES && !HasRecordedWeapon(bot, item)))
+            bot.RemoveWeapons();
+        if (!SameReplayPawn()) return null;
+
+        var missing = loadout.Conflicts;
+        foreach (var item in loadout.Weapons)
+        {
+            if (HasRecordedWeapon(bot, item)) continue;
+            bot.GiveNamedItem(item.Classname);
+            if (!SameReplayPawn()) return null;
+            if (!HasRecordedWeapon(bot, item)) missing.Add(item.Classname);
+        }
         return missing;
+
+        bool SameReplayPawn() => InPractice() && OwnedBot()?.PlayerPawn.Value is { IsValid: true, LifeState: 0 } current && current.Handle == pawn;
     }
 
     // The native replay reproduces recorded attack and weapon-switch input. If the
